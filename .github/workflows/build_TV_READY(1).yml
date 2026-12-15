@@ -1,0 +1,199 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          rm -rf src
+          unzip -o ABAD14_OTT.zip -d src
+          ls -la src
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Android WebView project
+        run: |
+          set -e
+          mkdir -p android/app/src/main/java/com/abad14/ott
+          mkdir -p android/app/src/main/assets
+          mkdir -p android/app/src/main/res/values
+
+          HTML_FILE=$(ls src/*.html | head -n 1)
+          cp "$HTML_FILE" android/app/src/main/assets/index.html
+
+          cat > android/settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "ABAD14"
+          include ":app"
+          EOF
+
+          cat > android/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.2.2' apply false
+          }
+          EOF
+
+          cat > android/app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.abad14.ott'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.abad14.ott"
+                  minSdk 21
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release { minifyEnabled false }
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > android/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <application
+                  android:label="ABAD14"
+                  android:icon="@drawable/ic_launcher"
+                  android:usesCleartextTraffic="true"
+                  android:supportsRtl="true"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen">
+                  <activity
+                      android:name=".MainActivity"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > android/app/src/main/java/com/abad14/ott/MainActivity.java <<'EOF'
+          package com.abad14.ott;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              private WebView webView;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  webView = new WebView(this);
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setAllowFileAccess(true);
+                  s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient());
+                  webView.loadUrl("file:///android_asset/index.html");
+                  setContentView(webView);
+              }
+
+              @Override
+              public void onBackPressed() {
+                  if (webView != null) {
+                      webView.evaluateJavascript(
+                          "(window.handleAppBack && window.handleAppBack()) ? 'handled' : 'exit'",
+                          value -> {
+                              if (!"\"handled\"".equals(value)) {
+                                  MainActivity.super.onBackPressed();
+                              }
+                          }
+                      );
+                  } else {
+                      super.onBackPressed();
+                  }
+              }
+          }
+          EOF
+
+          echo "Android project generated from $HTML_FILE"
+
+      - name: Add app icon
+        run: |
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/ic_launcher.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#05060B" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#D6AA4E" android:pathData="M36,34 H72 A6,6 0 0 1 78,40 V68 A6,6 0 0 1 72,74 H36 A6,6 0 0 1 30,68 V40 A6,6 0 0 1 36,34 Z"/>
+              <path android:fillColor="#05060B" android:pathData="M40,38 H68 A3,3 0 0 1 71,41 V67 A3,3 0 0 1 68,70 H40 A3,3 0 0 1 37,67 V41 A3,3 0 0 1 40,38 Z"/>
+              <path android:fillColor="#F4DC8F" android:pathData="M47,46 L47,62 L61,54 Z"/>
+          </vector>
+          EOF
+
+      - name: Build debug APK
+        run: |
+          cd android
+          gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ABAD14-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Prepare release files
+        id: meta
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/ABAD14-${TAG}.apk"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ABAD14 ${{ steps.meta.outputs.tag }}
+          body: |
+            نسخة تلقائية من البناء رقم ${{ github.run_number }}.
+            ملف APK من نوع debug، ثبّته بعد تفعيل "تثبيت من مصادر غير معروفة".
+          files: release/ABAD14-${{ steps.meta.outputs.tag }}.apk
