@@ -3,6 +3,9 @@ name: Build APK
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -153,3 +156,21 @@ jobs:
         with:
           name: ABAD14-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Prepare release files
+        id: meta
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/ABAD14-${TAG}.apk"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ABAD14 ${{ steps.meta.outputs.tag }}
+          body: |
+            نسخة تلقائية من البناء رقم ${{ github.run_number }}.
+            ملف APK من نوع debug، ثبّته بعد تفعيل "تثبيت من مصادر غير معروفة".
+          files: release/ABAD14-${{ steps.meta.outputs.tag }}.apk
